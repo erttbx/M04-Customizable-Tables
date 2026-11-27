@@ -1,0 +1,312 @@
+---
+title: "M04 · Customizable Tables"
+subtitle: "Visualizing Data with Tables for MSDM CEP"
+author: "Yujia Luo"
+date: "2026-11-27"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-title: "In this report"
+    toc-depth: 3
+    toc-expand: 2
+    number-sections: true
+    code-link: true
+    code-fold: true
+    code-summary: "Show R code"
+    code-tools: true
+    code-overflow: wrap
+    embed-resources: true
+    page-layout: full
+    fig-format: svg
+    include-in-header:
+      text: |
+        <style>
+        :root { --bs-primary: #245d67; --bs-link-color: #245d67; }
+        body { color: #243641; background: #fcfdfd; }
+        main { max-width: 1130px; }
+        #title-block-header { border-bottom: 4px solid #245d67; padding-bottom: 1.4rem; margin-bottom: 2rem; }
+        h1, h2, h3 { color: #173f49; }
+        h2 { margin-top: 2rem; }
+        blockquote { border-left: 3px solid #b8cdd0; color: #52656d; font-size: .97rem; }
+        .gt_table { font-variant-numeric: tabular-nums; }
+        .cell-output-display { overflow-x: auto; }
+        .callout { border-radius: 6px; }
+        .subtitle { color: #52656d; }
+        a.badge-link { display: inline-block; margin: 4px 10px 4px 0; padding: 8px 15px; background: #245d67; color: white; border-radius: 5px; text-decoration: none; }
+        @media print { .code-tools-button, #TOC { display: none; } }
+        </style>
+editor: visual
+execute:
+  freeze: auto
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(dplyr)
+library(tidyr)
+library(gt)
+library(gtExtras)
+
+usd <- function(x) paste0("$", formatC(x, format = "f", digits = 2, big.mark = ","))
+integer_label <- function(x) formatC(x, format = "d", big.mark = ",")
+
+pizza <- gt::pizzaplace |>
+  mutate(date = as.Date(date), month = as.integer(format(date, "%m")))
+
+# Each row represents one pizza, not one order or one customer.
+stopifnot(!anyNA(pizza), all(pizza$price > 0), n_distinct(pizza$type) == 4)
+
+monthly <- pizza |>
+  group_by(type, month) |>
+  summarise(monthly_revenue = sum(price), .groups = "drop") |>
+  complete(type, month = 1:12, fill = list(monthly_revenue = 0)) |>
+  arrange(type, month)
+
+trends <- monthly |>
+  group_by(type) |>
+  summarise(monthly_trend = list(monthly_revenue), .groups = "drop")
+
+category_summary <- pizza |>
+  group_by(type) |>
+  summarise(pizzas = n(), revenue = sum(price), mean_price = mean(price),
+            .groups = "drop") |>
+  mutate(revenue_share = revenue / sum(revenue)) |>
+  left_join(trends, by = "type") |>
+  arrange(desc(revenue)) |>
+  mutate(category = tools::toTitleCase(type)) |>
+  select(category, pizzas, revenue, revenue_share, mean_price, monthly_trend)
+
+price_summary <- pizza |>
+  group_by(type) |>
+  summarise(pizzas = n(), median_price = median(price), sd_price = sd(price),
+            min_price = min(price), max_price = max(price), .groups = "drop") |>
+  mutate(category = tools::toTitleCase(type)) |>
+  arrange(match(category, category_summary$category)) |>
+  select(category, everything(), -type)
+
+total_revenue <- sum(pizza$price)
+total_pizzas <- nrow(pizza)
+total_orders <- n_distinct(pizza$id)
+top_category <- category_summary$category[1]
+top_share <- category_summary$revenue_share[1]
+highest_price_category <- category_summary$category[which.max(category_summary$mean_price)]
+peak_month <- monthly |>
+  group_by(month) |>
+  summarise(revenue = sum(monthly_revenue), .groups = "drop") |>
+  slice_max(revenue, n = 1, with_ties = FALSE)
+
+stopifnot(sum(category_summary$pizzas) == total_pizzas,
+          abs(sum(category_summary$revenue) - total_revenue) < 1e-6,
+          abs(sum(category_summary$revenue_share) - 1) < 1e-10,
+          all(lengths(category_summary$monthly_trend) == 12))
+```
+
+::: {.callout-note title="Assignment and data scope"}
+This report addresses **M04–Customizable Tables** in Canvas. The instruction page uses the example title *M05–Visualizing Data with Tables for MSDM CEP*; both refer to the table visualization exercise. I use the explicitly permitted `gt::pizzaplace` fallback to demonstrate the method, and discuss its transfer to the PhD Orthodontics CEP. The pizza dataset is **synthetic** and provides no evidence about the orthodontic client.
+:::
+
+# Reflection on customizable tables
+
+## What I learned
+
+> **Prompt:** Summarize what you learned from the videos you watched.
+
+The main lesson I take from this module is that a useful table starts with an analytical question and a carefully prepared dataset. Before formatting, I need to decide what each row represents, which categories to compare, and which statistics answer the question. For this exercise, that means grouping individual pizza records by category, calculating sales totals and average prices, and arranging monthly revenue in chronological order. The presentation layer then gives those calculations context through clear titles, labels, units, and notes. A polished table cannot correct an incorrect denominator or an unclear unit of analysis.
+
+The workflow also connects reproducibility with communication. Quarto combines the explanation, R code, and output in one document, while `gt` controls the structure and formatting of the table. `gtExtras` adds compact graphics within table cells. I can therefore update a dataset and render the report again, instead of manually replacing figures in several places. In this report, even the numerical statements in the findings section are calculated from the same data as the tables.
+
+## What I like about gt and gtExtras
+
+> **Prompt:** What did you like about the gt and gtExtra packages demonstrated in the videos?
+
+I like the way `gt` separates the parts of a table. Functions such as `tab_header()`, `tab_stubhead()`, `cols_label()`, and `tab_spanner()` help readers understand what they are looking at before they interpret the values. `fmt_currency()` and `fmt_percent()` make units explicit, and `tab_footnote()` provides definitions where they are needed. These features are especially useful in a client presentation, where an audience may not know the original variable names. The R package used here is spelled **`gtExtras`**.
+
+My favorite feature of `gtExtras` is `gt_plt_sparkline()`, because it places a small time series beside the corresponding statistics. An annual total describes the scale of a category, while its sparkline shows how that total varies during the year. I also like that the same vertical scale can be used for every row. This makes the category comparisons more defensible than independently scaled mini charts, although a full chart is still better when the audience needs detailed axes and monthly values. The [gt reference](https://gt.rstudio.com/reference/index.html) and [gtExtras sparkline documentation](https://jthomasmock.github.io/gtExtras/reference/gt_plt_sparkline.html) support the implementation below.
+
+## How tables complement charts
+
+> **Prompt:** How do tables complement charts for data visualization?
+
+Charts help readers recognize patterns, differences, and unusual observations quickly. Tables let readers look up exact numbers, compare several measures for the same group, and check the definitions behind a result. Together they support both exploration and verification. For example, a line chart could show the overall pattern of monthly pizza revenue, while @tbl-category lets a manager retrieve each category's exact annual revenue and contribution to total sales. The sparklines bridge these purposes by adding a compact trend to the precise numerical summary. They supplement the table rather than replacing a fully labeled time-series chart.
+
+## When I would choose a table
+
+> **Prompt:** Under what circumstances would you prefer to use tables rather than charts to visualize data?
+
+I would prefer a table when the audience needs **exact values**, the number of groups is small, or the decision requires several metrics with different units. A management review comparing sales volume, revenue share, and average price is a good example. Tables are also useful when definitions and source notes must travel with the results, or when readers will return to the report to find a particular number. I would favor a chart for many time points, a large number of categories, or a relationship that is difficult to see in rows of numbers. My choice depends on what the reader needs to do, not simply on which output looks more elaborate.
+
+# Application: descriptive statistics with gt and gtExtras
+
+> **Prompt:** Use the data for your MSDM CEP. If you don't have data yet, use the “pizzaplace” dataset, which is built-in data available within the gt package. Pick some variables relevant to your Analytics Objectives and share some descriptive statistics using gt and gtExtra functions together to show numbers and small charts in one table.
+
+## Analytical objectives and variables
+
+The fallback analysis addresses two operational questions:
+
+1. **AO1—Category contribution:** Which pizza categories contribute the most units and sales revenue?
+2. **AO2—Timing and price context:** How does category revenue vary across months, and how do selling prices differ across categories?
+
+I select `type` as the grouping variable, `price` to calculate revenue and price statistics, `date` for monthly patterns, and `id` to distinguish orders from individual pizzas. The source contains `r integer_label(total_pizzas)` pizza records in `r integer_label(total_orders)` distinct orders, covering `r format(min(pizza$date), "%B %d, %Y")` through `r format(max(pizza$date), "%B %d, %Y")`. Total recorded sales revenue is **`r usd(total_revenue)`**. The [dataset documentation](https://gt.rstudio.com/reference/pizzaplace.html) identifies the data as synthetic and describes each field.
+
+**Metric definitions.** Revenue is the sum of recorded pizza prices; revenue share is category revenue divided by total revenue; mean price is category revenue divided by the number of pizzas. Counts are shown as whole numbers, while monetary values and percentages use two decimal places. Mean pizza price is **not average order value** because an order can contain multiple pizzas.[^unit]
+
+[^unit]: Repeated order IDs are expected. Counting rows measures pizzas sold; counting distinct `id` values measures orders. An order containing multiple categories may appear in several category-level order counts, so such counts must not be added together.
+
+## Category performance and price detail
+
+::: {.panel-tabset}
+
+### Performance and trends
+
+```{r}
+#| label: tbl-category
+#| tbl-cap: "Category performance with monthly revenue sparklines"
+category_summary |>
+  gt(rowname_col = "category") |>
+  tab_header(
+    title = md("**Pizza sales by category**"),
+    subtitle = "Synthetic demonstration • January–December 2015 • ranked by annual revenue"
+  ) |>
+  tab_stubhead(label = "Pizza category") |>
+  tab_spanner(label = "Annual sales", columns = c(pizzas, revenue, revenue_share)) |>
+  tab_spanner(label = "Price and time context", columns = c(mean_price, monthly_trend)) |>
+  cols_label(pizzas = "Pizzas sold", revenue = "Revenue (USD)",
+             revenue_share = "Revenue share", mean_price = "Mean price (USD)",
+             monthly_trend = "Monthly revenue · Jan → Dec") |>
+  fmt_number(columns = pizzas, decimals = 0, use_seps = TRUE) |>
+  fmt_currency(columns = c(revenue, mean_price), currency = "USD", decimals = 2) |>
+  fmt_percent(columns = revenue_share, decimals = 2) |>
+  data_color(columns = revenue_share, palette = c("#f0f7f7", "#478e96")) |>
+  gt_plt_sparkline(column = monthly_trend, type = "default",
+                   same_limit = TRUE, label = FALSE, fig_dim = c(10, 45),
+                   palette = c("#245d67", "#245d67", "#cc6e4f", "#3b8978", "#d9e7e8")) |>
+  tab_footnote(
+    footnote = "One row in the source is one pizza. These counts are units sold, not distinct orders or customers.",
+    locations = cells_column_labels(columns = pizzas)
+  ) |>
+  tab_footnote(
+    footnote = "Mean recorded price per pizza = category revenue / pizzas sold; this is not average order value.",
+    locations = cells_column_labels(columns = mean_price)
+  ) |>
+  tab_footnote(
+    footnote = "Twelve monthly totals run from January to December 2015 with a shared vertical scale. Orange marks the low, green the high, and teal the final value. Mini charts show shape; monthly values are not labeled.",
+    locations = cells_column_labels(columns = monthly_trend)
+  ) |>
+  tab_source_note(source_note = md("Source: **gt::pizzaplace**, synthetic pizza sales. Author's calculations using dplyr, tidyr, gt, and gtExtras.")) |>
+  cols_align(align = "right", columns = c(pizzas, revenue, revenue_share, mean_price)) |>
+  tab_options(table.font.names = "Arial", table.font.size = px(14),
+              heading.align = "left", heading.title.font.size = px(23),
+              column_labels.font.weight = "bold", data_row.padding = px(13),
+              table.border.top.color = "#245d67", table.border.top.width = px(3),
+              source_notes.font.size = px(12), footnotes.font.size = px(11))
+```
+
+### Price variation
+
+```{r}
+#| label: tbl-price
+#| tbl-cap: "Price dispersion by category"
+price_summary |>
+  gt(rowname_col = "category") |>
+  tab_header(title = md("**Price variation within each category**"),
+             subtitle = "Supplementary descriptive statistics • USD per pizza") |>
+  tab_stubhead(label = "Pizza category") |>
+  tab_spanner(label = "Price distribution (USD)",
+              columns = c(median_price, sd_price, min_price, max_price)) |>
+  cols_label(pizzas = "Pizzas sold", median_price = "Median", sd_price = "SD",
+             min_price = "Minimum", max_price = "Maximum") |>
+  fmt_number(columns = pizzas, decimals = 0, use_seps = TRUE) |>
+  fmt_currency(columns = c(median_price, sd_price, min_price, max_price),
+                currency = "USD", decimals = 2) |>
+  tab_footnote(footnote = "SD is the sample standard deviation of recorded pizza prices. Differences reflect the mix of pizza names and sizes; they do not isolate a category effect.",
+                locations = cells_column_labels(columns = sd_price)) |>
+  tab_source_note(source_note = "Source: gt::pizzaplace (synthetic). Author's calculations; categories ordered by annual revenue.") |>
+  tab_options(table.font.names = "Arial", table.font.size = px(14),
+              heading.align = "left", column_labels.font.weight = "bold",
+              data_row.padding = px(12), table.border.top.color = "#245d67")
+```
+
+:::
+
+## Interpretation and decision limits
+
+As @tbl-category shows, **`r top_category`** ranks first in annual revenue at **`r usd(category_summary$revenue[1])`**, representing **`r sprintf("%.2f%%", 100 * top_share)`** of recorded sales. Its `r integer_label(category_summary$pizzas[1])` pizzas sold provide volume context for that ranking. **`r highest_price_category`** has the highest mean selling price at **`r usd(max(category_summary$mean_price))`** per pizza, illustrating why the revenue leader and the highest-price category need not be the same.
+
+Across all categories, **`r month.name[peak_month$month]`** has the highest monthly revenue at **`r usd(peak_month$revenue)`**. The sparklines let readers inspect whether each category follows a similar pattern. They use common vertical limits so the size of a fluctuation is comparable across rows. Because the mini charts omit labeled axes, I would use a full monthly line chart if a presentation needed detailed month-by-month comparisons.
+
+The price statistics in @tbl-price add context that a mean alone cannot provide. A wide range or larger standard deviation can reflect different pizza sizes and products within the same category. These are descriptive comparisons, not evidence that category membership causes a price difference.
+
+::: {.callout-important title="A useful next step, not a causal conclusion"}
+The category ranking can guide a review of menu placement, promotion, and inventory planning. It cannot establish which promotion would increase profit. The dataset has no ingredient costs, advertising exposure, customer identifiers, or experimental assignment. Revenue is not profit, and one synthetic year does not establish a recurring seasonal pattern.
+:::
+
+# Value for the MSDM CEP report or presentation
+
+> **Prompt:** Explain why the table is worth adding to your MSDM project written report or presentation slides.
+
+The combined table is worth including in the **demonstration report** because it answers a specific management question in a small amount of space. The reader can identify the leading category, check its exact contribution, and inspect its monthly pattern without switching between several displays. The revenue-share shading highlights differences, while titles, spanners, footnotes, and source notes preserve the context needed to interpret them. For a slide, I would use the performance table with one takeaway sentence and place the price-detail table in the appendix.
+
+For **PhD Orthodontics**, the transferable contribution is the reporting design. Once authorized and validated GA4 and CRM data are available, a comparable table could group results by device, acquisition channel, or clinic location. It could show treatment-page sessions, consultation requests, a clearly defined consultation conversion rate, and a weekly trend. This would support our SEO work by connecting traffic quality with consultation activity, rather than reporting traffic volume alone.
+
+The practical mapping is:
+
+| Demonstration element | Proposed CEP counterpart | What must be defined or checked |
+|---|---|---|
+| Pizza category | Device, channel, or clinic location | Mutually clear group definitions and consistent filters |
+| Pizzas sold | Treatment-page sessions | Session scope and reporting period |
+| Annual revenue | Successful consultation requests | Validated success event; remove duplicate submissions |
+| Revenue share | Consultation conversion rate | Consultations attributable to eligible sessions / eligible sessions; keep scope consistent |
+| Monthly revenue sparkline | Weekly consultation trend | Complete weeks, common scale, and clear date range |
+
+This mapping is a design proposal; the pizza values would **not** appear as client findings. A consultation conversion rate also needs a new calculation rather than a renamed revenue-share field. If CRM outcomes cannot be linked reliably to GA4 sessions, I would report those measures separately and explain the limitation. The reporting table would then help the client identify a segment for further investigation—for example, a device group with substantial relevant traffic but a lower observed consultation rate—without claiming that the device itself caused the difference.
+
+# Appendix
+
+## GitHub repository and published report
+
+> **Prompt:** Push your project folder to GitHub and publish the HTML file to GitHub Pages. Add an Appendix Section to the Quarto and provide clickable links to both URLs.
+
+```{=html}
+<p>
+<a class="badge-link" href="https://github.com/erttbx/M04-Customizable-Tables" target="_blank" rel="noopener">GitHub Repository</a>
+<a class="badge-link" href="https://erttbx.github.io/M04-Customizable-Tables/" target="_blank" rel="noopener">GitHub Pages · HTML Report</a>
+</p>
+```
+
+- **Repository:** <https://github.com/erttbx/M04-Customizable-Tables>
+- **Published HTML:** <https://erttbx.github.io/M04-Customizable-Tables/>
+
+## Reproducing the report
+
+Open the project folder in Positron, or open `M04-Customizable-Tables.Rproj` in RStudio. The dataset is included in `gt`; no client files, screenshots, or separate image folder are required. Install the packages once if needed, then render the QMD:
+
+```{r}
+#| eval: false
+install.packages(c("dplyr", "tidyr", "gt", "gtExtras", "knitr", "rmarkdown", "svglite"))
+```
+
+```bash
+quarto render Yujia-Luo-M04-Customizable-Tables.qmd
+```
+
+The rendered HTML embeds its resources for offline viewing. The repository also includes an `index.html` copy for the GitHub Pages landing page. The R chunks can be expanded using **Show R code**, and the document's code tools expose the source for review.
+
+## References
+
+1. Course assignment: *Visualizing Data with Tables for MSDM CEP Assignment*, supplied instruction page.
+2. Posit. [gt package reference](https://gt.rstudio.com/reference/index.html).
+3. Posit. [pizzaplace dataset documentation](https://gt.rstudio.com/reference/pizzaplace.html).
+4. Mock, T. [Plotting with gtExtras](https://jthomasmock.github.io/gtExtras/articles/plotting-with-gtExtras.html).
+5. Mock, T. [gt_plt_sparkline reference](https://jthomasmock.github.io/gtExtras/reference/gt_plt_sparkline.html).
+
+## R environment
+
+```{r}
+#| label: session-info
+#| code-summary: "Show session information code"
+sessionInfo()
+```

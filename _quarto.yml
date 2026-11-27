@@ -1,0 +1,7 @@
+project:
+  type: default
+  render:
+    - Yujia-Luo-M04-Customizable-Tables.qmd
+
+execute:
+  freeze: auto
